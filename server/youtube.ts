@@ -145,6 +145,7 @@ export interface UploadOptions {
   title: string;
   description: string;
   privacyStatus?: 'private' | 'unlisted' | 'public';
+  thumbnailPath?: string;
   onProgress?: (progress: number) => void;
 }
 
@@ -154,6 +155,7 @@ export async function uploadVideo({
   title,
   description,
   privacyStatus = 'private',
+  thumbnailPath,
   onProgress,
 }: UploadOptions): Promise<{ id: string; url: string }> {
   // First ensure fresh tokens
@@ -198,6 +200,22 @@ export async function uploadVideo({
   const videoId = res.data.id;
   if (!videoId) {
     throw new Error('Upload completed but YouTube API did not return a Video ID');
+  }
+
+  if (thumbnailPath && fs.existsSync(thumbnailPath)) {
+    try {
+      addLog('INFO', `Uploading custom thumbnail for ${videoId}`, 'YouTubeService');
+      await youtube.thumbnails.set({
+        videoId: videoId,
+        media: {
+          body: fs.createReadStream(thumbnailPath),
+        }
+      });
+      addLog('SUCCESS', `Thumbnail uploaded successfully for ${videoId}`, 'YouTubeService');
+    } catch (thumbErr: any) {
+      addLog('ERROR', `Failed to upload custom thumbnail: ${thumbErr.message}`, 'YouTubeService');
+      console.error(thumbErr);
+    }
   }
 
   const videoUrl = `https://youtu.be/${videoId}`;

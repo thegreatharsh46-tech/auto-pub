@@ -2,8 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import { readDb, writeDb, addLog } from './db';
 import { downloadVideo } from './ytdlp';
-import { rewriteMetadata } from './gemini';
+import { rewriteMetadata, selectBestThumbnail } from './gemini';
 import { uploadVideo, fetchChannelVideos } from './youtube';
+import { extractFrames } from './videoUtils';
 import { VideoItem, RepublishRule } from '../src/types';
 
 let isEngineRunning = false;
@@ -227,6 +228,26 @@ async function runRepublishPipeline(dbVideoId: string) {
     }
 
     updateVideoStatus(dbVideoId, 'REWRITING', 100);
+    
+    // Select best thumbnail if it's a short
+    let bestThumbnailPath: string | undefined;
+    if (video.isShort) {
+      addLog('INFO', `Pipeline: Selecting best thumbnail for "${video.title}"...`, 'Engine');
+      try {
+        const framesDir = path.join(process.cwd(), 'temp', 'thumbnails');
+        if (!fs.existsSync(framesDir)) fs.mkdirSync(framesDir, { recursive: true });
+        
+        const extractedFrames = await extractFrames(videoPath, framesDir, 3);
+        if (extractedFrames.length > 0) {
+          const bestIdx = await selectBestThumbnail(extractedFrames, db.settings.geminiModel);
+          const idx = Math.max(0, Math.min(bestIdx - 1, extractedFrames.length - 1));
+          bestThumbnailPath = extractedFrames[idx];
+          addLog('INFO', `Selected frame ${bestThumbnailPath} as best thumbnail.`, 'Engine');
+        }
+      } catch (err: any) {
+        addLog('WARN', `Failed to generate or select custom thumbnail: ${err.message}`, 'Engine');
+      }
+    }
 
     // 3. Update status to Uploading
     updateVideoStatus(dbVideoId, 'UPLOADING', 5);
@@ -238,6 +259,7 @@ async function runRepublishPipeline(dbVideoId: string) {
       title: rewritten.title,
       description: rewritten.description,
       privacyStatus: video.privacyStatus || 'private',
+      thumbnailPath: bestThumbnailPath,
       onProgress: (prog) => {
         updateVideoStatus(dbVideoId, 'UPLOADING', prog);
       }
